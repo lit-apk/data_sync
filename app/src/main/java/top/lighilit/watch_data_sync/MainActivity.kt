@@ -320,155 +320,155 @@ private fun DataSyncScreen(incomingUri: Uri? = null, onIncomingHandled: () -> Un
     ) { padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
             PrimaryTabRow(selectedTabIndex = selectedTab) {
-                    listOf(stringResource(R.string.tab_text), stringResource(R.string.tab_file)).forEachIndexed { index, label ->
-                        Tab(selectedTab == index, { selectedTab = index }, text = { Text(label) })
-                    }
+                listOf(stringResource(R.string.tab_text), stringResource(R.string.tab_file)).forEachIndexed { index, label ->
+                    Tab(selectedTab == index, { selectedTab = index }, text = { Text(label) })
                 }
-                Column(
-                    Modifier.fillMaxSize().padding(20.dp).verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(16.dp)
-                ) {
-                    Text(status, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    if (selectedTab == 0) {
-                        OutlinedTextField(
-                            input,
-                            { input = it },
-                            Modifier.fillMaxWidth().height(260.dp),
-                            label = { Text(stringResource(R.string.text_to_send)) },
-                            minLines = 7
-                        )
-                        Button(
-                            onClick = {
-                                transfer.startTransfer(
-                                    StringTextSource(input),
-                                    DocumentFormats.forMime(MimeType.TEXT),
-                                    resources.getString(R.string.text_input),
-                                    input.length
+            }
+            Column(
+                Modifier.fillMaxSize().padding(20.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
+                Text(status, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (selectedTab == 0) {
+                    OutlinedTextField(
+                        input,
+                        { input = it },
+                        Modifier.fillMaxWidth().height(260.dp),
+                        label = { Text(stringResource(R.string.text_to_send)) },
+                        minLines = 7
+                    )
+                    Button(
+                        onClick = {
+                            transfer.startTransfer(
+                                StringTextSource(input),
+                                DocumentFormats.forMime(MimeType.TEXT),
+                                resources.getString(R.string.text_input),
+                                input.length
+                            )
+                        },
+                        enabled = input.isNotEmpty(),
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text(stringResource(R.string.submit)) }
+                } else {
+                    // Without background access the watch stops paging once the phone locks.
+                    if (!backgroundUnrestricted) {
+                        Card(Modifier.fillMaxWidth()) {
+                            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text(
+                                    stringResource(R.string.background_restricted),
+                                    color = MaterialTheme.colorScheme.error
                                 )
-                            },
-                            enabled = input.isNotEmpty(),
-                            modifier = Modifier.fillMaxWidth()
-                        ) { Text(stringResource(R.string.submit)) }
-                    } else {
-                        // Without background access the watch stops paging once the phone locks.
-                        if (!backgroundUnrestricted) {
-                            Card(Modifier.fillMaxWidth()) {
-                                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Text(
-                                        stringResource(R.string.background_restricted),
-                                        color = MaterialTheme.colorScheme.error
-                                    )
-                                    Text(
-                                        stringResource(R.string.background_how_to),
-                                        style = MaterialTheme.typography.bodySmall
-                                    )
-                                    Button(
-                                        onClick = { BackgroundAccess.request(context) },
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) { Text(stringResource(R.string.allow_background)) }
-                                }
+                                Text(
+                                    stringResource(R.string.background_how_to),
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                                Button(
+                                    onClick = { BackgroundAccess.request(context) },
+                                    modifier = Modifier.fillMaxWidth()
+                                ) { Text(stringResource(R.string.allow_background)) }
                             }
                         }
-                        Button(
-                            onClick = { filePicker.launch(DOCUMENT_MIME_TYPES) },
-                            modifier = Modifier.fillMaxWidth()
-                        ) { Text(stringResource(R.string.send_file)) }
-                        transfer.selectedLabel?.let { Text(stringResource(R.string.active_document, it)) }
-                        transfer.reader?.let {
-                            Text(stringResource(it.positionUnit.value, it.positionUnit.display(it.currentOffset, chunkSize(), it.chapter)))
-                        }
-                        HistoryView(
-                            history = history,
-                            editMode = historyEditMode,
-                            editingId = editingId,
-                            editOffset = editOffset,
-                            chunkSize = chunkSize(),
-                            editName = editName,
-                            editSource = editSource,
-                            editBackup = editBackup,
-                            onEntryClick = transfer::resume,
-                            onCollapse = { editingId = null; editChapterExpanded = false },
-                            onEdit = { entry ->
-                                editingId = entry.id
-                                val format = historyStore.format(entry)
-                                editBackend = format.id
-                                editBackends = DocumentFormats.backendsFor(historyStore.mimeType(entry))
-                                editOffset = format.positionUnit.display(entry.offset, chunkSize(), entry.chapter).toString()
-                                editChapter = entry.chapter
-                                editName = entry.name
-                                editSource = entry.source
-                                editBackup = entry.backedUp
-                                editChapters = runCatching { editorChapters(format) { historyStore.source(entry, format).chapters() } }
-                                    .getOrElse { emptyList() }
-                                editChapterExpanded = false
-                            },
-                            onHeaderAction = {
-                                if (!historyEditMode) {
-                                    historyEditMode = true
-                                } else {
-                                    val entry = history.firstOrNull { it.id == editingId }
-                                    if (entry == null) {
-                                        historyEditMode = false
-                                    } else {
-                                        val offset = editOffset.toIntOrNull()
-                                            ?.let { editFormat(entry).positionUnit.toOffset(it, chunkSize()) }
-                                        if (offset == null) {
-                                            status = resources.getString(R.string.offset_invalid)
-                                        } else runCatching {
-                                            val unit = editFormat(entry).positionUnit
-                                            // Page-numbered chapters (PDF as text): the typed page is the chapter.
-                                            val chapter = if (unit == PositionUnit.PAGE_CHAPTER) editOffset.toInt() - 1 else editChapter
-                                            val selectedOffset = editChapters.getOrNull(chapter)?.startOffset ?: offset
-                                            historyStore.update(
-                                                entry.copy(offset = selectedOffset, chapter = chapter),
-                                                editName,
-                                                editSource,
-                                                editBackup,
-                                                historyLimit(),
-                                                backend = editBackend
-                                            )
-                                        }.onSuccess {
-                                            history = historyStore.load()
-                                            editingId = null
-                                            historyEditMode = false
-                                            status = resources.getString(R.string.history_saved)
-                                        }.onFailure { status = resources.getString(R.string.history_save_failed, transfer.errorText(it)) }
-                                    }
-                                }
-                            },
-                            onOffsetChange = { if (it.all(Char::isDigit)) editOffset = it },
-                            editChapter = editChapter,
-                            editChapters = editChapters,
-                            editBackends = editBackends,
-                            editBackend = editBackend,
-                            onBackendChange = { id ->
-                                val entry = history.firstOrNull { it.id == editingId }
-                                val format = editBackends.firstOrNull { it.id == id }
-                                if (entry != null && format != null) {
-                                    editBackend = id
-                                    // Chapters depend on the backend; re-read them for the edited file.
-                                    editChapters = runCatching {
-                                        editorChapters(format) {
-                                            if (editSource == entry.source) historyStore.source(entry, format).chapters()
-                                            else historyStore.source(Uri.parse(editSource), editName, format).chapters()
-                                        }
-                                    }.getOrElse { emptyList() }
-                                    editOffset = format.positionUnit.display(entry.offset, chunkSize(), entry.chapter).toString()
-                                }
-                            },
-                            positionUnitOf = { historyStore.format(it).positionUnit },
-                            editPositionUnit = history.firstOrNull { it.id == editingId }?.let { editFormat(it).positionUnit }
-                                ?: PositionUnit.CHARACTER,
-                            editChapterExpanded = editChapterExpanded,
-                            onChapterChange = { editChapter = it; editChapterExpanded = false },
-                            onChapterToggle = { editChapterExpanded = !editChapterExpanded },
-                            onNameChange = { editName = it },
-                            onBackupChange = { editBackup = it },
-                            onChoosePath = { editFilePicker.launch(DOCUMENT_MIME_TYPES) },
-                            onDelete = { deleteEntry = it }
-                        )
                     }
+                    Button(
+                        onClick = { filePicker.launch(DOCUMENT_MIME_TYPES) },
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text(stringResource(R.string.send_file)) }
+                    transfer.selectedLabel?.let { Text(stringResource(R.string.active_document, it)) }
+                    transfer.reader?.let {
+                        Text(stringResource(it.positionUnit.value, it.positionUnit.display(it.currentOffset, chunkSize(), it.chapter)))
+                    }
+                    HistoryView(
+                        history = history,
+                        editMode = historyEditMode,
+                        editingId = editingId,
+                        editOffset = editOffset,
+                        chunkSize = chunkSize(),
+                        editName = editName,
+                        editSource = editSource,
+                        editBackup = editBackup,
+                        onEntryClick = transfer::resume,
+                        onCollapse = { editingId = null; editChapterExpanded = false },
+                        onEdit = { entry ->
+                            editingId = entry.id
+                            val format = historyStore.format(entry)
+                            editBackend = format.id
+                            editBackends = DocumentFormats.backendsFor(historyStore.mimeType(entry))
+                            editOffset = format.positionUnit.display(entry.offset, chunkSize(), entry.chapter).toString()
+                            editChapter = entry.chapter
+                            editName = entry.name
+                            editSource = entry.source
+                            editBackup = entry.backedUp
+                            editChapters = runCatching { editorChapters(format) { historyStore.source(entry, format).chapters() } }
+                                .getOrElse { emptyList() }
+                            editChapterExpanded = false
+                        },
+                        onHeaderAction = {
+                            if (!historyEditMode) {
+                                historyEditMode = true
+                            } else {
+                                val entry = history.firstOrNull { it.id == editingId }
+                                if (entry == null) {
+                                    historyEditMode = false
+                                } else {
+                                    val offset = editOffset.toIntOrNull()
+                                        ?.let { editFormat(entry).positionUnit.toOffset(it, chunkSize()) }
+                                    if (offset == null) {
+                                        status = resources.getString(R.string.offset_invalid)
+                                    } else runCatching {
+                                        val unit = editFormat(entry).positionUnit
+                                        // Page-numbered chapters (PDF as text): the typed page is the chapter.
+                                        val chapter = if (unit == PositionUnit.PAGE_CHAPTER) editOffset.toInt() - 1 else editChapter
+                                        val selectedOffset = editChapters.getOrNull(chapter)?.startOffset ?: offset
+                                        historyStore.update(
+                                            entry.copy(offset = selectedOffset, chapter = chapter),
+                                            editName,
+                                            editSource,
+                                            editBackup,
+                                            historyLimit(),
+                                            backend = editBackend
+                                        )
+                                    }.onSuccess {
+                                        history = historyStore.load()
+                                        editingId = null
+                                        historyEditMode = false
+                                        status = resources.getString(R.string.history_saved)
+                                    }.onFailure { status = resources.getString(R.string.history_save_failed, transfer.errorText(it)) }
+                                }
+                            }
+                        },
+                        onOffsetChange = { if (it.all(Char::isDigit)) editOffset = it },
+                        editChapter = editChapter,
+                        editChapters = editChapters,
+                        editBackends = editBackends,
+                        editBackend = editBackend,
+                        onBackendChange = { id ->
+                            val entry = history.firstOrNull { it.id == editingId }
+                            val format = editBackends.firstOrNull { it.id == id }
+                            if (entry != null && format != null) {
+                                editBackend = id
+                                // Chapters depend on the backend; re-read them for the edited file.
+                                editChapters = runCatching {
+                                    editorChapters(format) {
+                                        if (editSource == entry.source) historyStore.source(entry, format).chapters()
+                                        else historyStore.source(Uri.parse(editSource), editName, format).chapters()
+                                    }
+                                }.getOrElse { emptyList() }
+                                editOffset = format.positionUnit.display(entry.offset, chunkSize(), entry.chapter).toString()
+                            }
+                        },
+                        positionUnitOf = { historyStore.format(it).positionUnit },
+                        editPositionUnit = history.firstOrNull { it.id == editingId }?.let { editFormat(it).positionUnit }
+                            ?: PositionUnit.CHARACTER,
+                        editChapterExpanded = editChapterExpanded,
+                        onChapterChange = { editChapter = it; editChapterExpanded = false },
+                        onChapterToggle = { editChapterExpanded = !editChapterExpanded },
+                        onNameChange = { editName = it },
+                        onBackupChange = { editBackup = it },
+                        onChoosePath = { editFilePicker.launch(DOCUMENT_MIME_TYPES) },
+                        onDelete = { deleteEntry = it }
+                    )
                 }
+            }
         }
     }
 }
