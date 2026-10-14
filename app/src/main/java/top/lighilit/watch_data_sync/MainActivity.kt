@@ -256,14 +256,17 @@ private fun DataSyncScreen(incomingUri: Uri? = null, onIncomingHandled: () -> Un
     }
 
     errorTrace?.let { trace ->
+        val clipboardLabel = stringResource(R.string.app_name) + ' ' + stringResource(R.string.traceback)
         AlertDialog(
             onDismissRequest = { errorTrace = null },
-            title = { Text(stringResource(R.string.data_sync_error)) },
+            title = { Text(stringResource(R.string.app_name) + ' ' + stringResource(R.string.error)) },
             text = { Text(trace, Modifier.verticalScroll(rememberScrollState())) },
             confirmButton = {
                 Button(onClick = {
                     val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                    clipboard.setPrimaryClip(ClipData.newPlainText("Data Sync traceback", trace))
+                    clipboard.setPrimaryClip(ClipData.newPlainText(
+                        clipboardLabel,
+                        trace))
                     Toast.makeText(context, resources.getString(R.string.traceback_copied), Toast.LENGTH_SHORT).show()
                 }) { Text(stringResource(R.string.copy)) }
             },

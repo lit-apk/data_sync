@@ -59,6 +59,8 @@ class BuildInfoActivity : ComponentActivity() {
     }
 }
 
+private fun formatBuildInfo(label: String, value: String) = "$label: $value"
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun BuildInfoScreen(onBack: () -> Unit) {
@@ -70,21 +72,21 @@ private fun BuildInfoScreen(onBack: () -> Unit) {
         @Suppress("DEPRECATION") versionInfo.versionCode.toLong()
     }
     val buildInfo = mapOf(
-        "Version" to versionInfo.versionName,
+        "Version" to versionInfo.versionName!!,
         "Version code" to versionCode.toString(),
         "Commit" to GitInfo.COMMIT,
         "Branch" to GitInfo.BRANCH,
         "Dirty" to GitInfo.DIRTY,
     )
     val buildInfoText = buildInfo.entries.joinToString("\n") { (label, value) ->
-        "$label: $value"
+        formatBuildInfo(label, value)
     }
     // The system back button returns to the previous page.
     BackHandler { onBack() }
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Build Info") },
+                title = { Text(stringResource(R.string.build_info)) },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(painterResource(R.drawable.ic_back), stringResource(R.string.back))
@@ -100,18 +102,22 @@ private fun BuildInfoScreen(onBack: () -> Unit) {
             SelectionContainer {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     buildInfo.forEach { (label, value) ->
-                        Text("$label: $value")
+                        Text(formatBuildInfo(label, value))
                     }
                 }
             }
+            val clipboardLabel = stringResource(R.string.app_name) + ' ' + stringResource(R.string.build_info)
+            val copiedLabel = stringResource(R.string.copied)
             Button(
                 onClick = {
                     val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                    clipboard.setPrimaryClip(ClipData.newPlainText("Data Sync build info", buildInfoText))
-                    Toast.makeText(context, "Copied", Toast.LENGTH_SHORT).show()
+                    clipboard.setPrimaryClip(ClipData.newPlainText(
+                        clipboardLabel,
+                        buildInfoText))
+                    Toast.makeText(context, copiedLabel, Toast.LENGTH_SHORT).show()
                 },
                 modifier = Modifier.fillMaxWidth()
-            ) { Text("Copy") }
+            ) { Text(stringResource(R.string.copy)) }
         }
     }
 }
