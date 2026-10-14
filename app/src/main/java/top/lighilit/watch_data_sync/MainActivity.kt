@@ -7,10 +7,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
-import android.os.Handler
-import android.os.Looper
 import android.widget.Toast
-import org.json.JSONArray
 import org.json.JSONObject
 import androidx.activity.ComponentActivity
 import androidx.core.content.IntentCompat
@@ -57,7 +54,6 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import top.lighilit.watch_data_sync.ui.theme.Watch_data_syncTheme
-import java.util.concurrent.Executors
 
 class MainActivity : ComponentActivity() {
     /** File handed over by another app ("Open with" / "Share"), not yet opened. */
@@ -101,16 +97,7 @@ private fun DataSyncScreen(incomingUri: Uri? = null, onIncomingHandled: () -> Un
     val resources = LocalResources.current
     val preferences = remember { context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE) }
     val historyStore = remember { ReadingHistoryStore(context.applicationContext) }
-    val readerState = remember { mutableStateOf<Reader?>(null) }
-    val activeHistoryId = remember { mutableStateOf<String?>(null) }
-    val activeChapter = remember { mutableStateOf(0) }
-    val activeSource = remember { mutableStateOf<TextSource?>(null) }
-    val watchDisplay = remember { mutableStateOf(WatchDisplay.DEFAULT) }
-    val remoteHistoryRequest = remember { mutableStateOf(false) }
-    var selectedTab by rememberSaveable { mutableStateOf(0) }
-    var input by rememberSaveable { mutableStateOf("") }
     var status by remember { mutableStateOf(resources.getString(R.string.connecting)) }
-    var selectedLabel by remember { mutableStateOf<String?>(null) }
     var history by remember { mutableStateOf(historyStore.load()) }
     var historyEditMode by remember { mutableStateOf(false) }
     var editingId by remember { mutableStateOf<String?>(null) }
@@ -121,57 +108,30 @@ private fun DataSyncScreen(incomingUri: Uri? = null, onIncomingHandled: () -> Un
     var editBackup by remember { mutableStateOf(false) }
     var deleteEntry by remember { mutableStateOf<ReadingHistory?>(null) }
     var errorTrace by rememberSaveable { mutableStateOf(CrashReporter.consumeLastCrash(context)) }
-    var chapterDialog by remember { mutableStateOf<List<TextChapter>?>(null) }
-    var chapterDialogAction by remember { mutableStateOf<((TextChapter) -> Unit)?>(null) }
-    // Backend chooser, shown when several backends can open the picked file's type.
-    var backendDialog by remember { mutableStateOf<List<DocumentFormat>?>(null) }
-    var backendDialogAction by remember { mutableStateOf<((DocumentFormat) -> Unit)?>(null) }
-    val activeFormat = remember { mutableStateOf<DocumentFormat?>(null) }
     var editBackend by remember { mutableStateOf("") }
     var editBackends by remember { mutableStateOf<List<DocumentFormat>>(emptyList()) }
     var editChapters by remember { mutableStateOf<List<TextChapter>>(emptyList()) }
     var editChapterExpanded by remember { mutableStateOf(false) }
-    val ioExecutor = remember { Executors.newSingleThreadExecutor() }
-    val mainHandler = remember { Handler(Looper.getMainLooper()) }
+    var selectedTab by rememberSaveable { mutableStateOf(0) }
+    var input by rememberSaveable { mutableStateOf("") }
     val controller = remember {
         DataSyncController(context.applicationContext) { source, throwable ->
             errorTrace = CrashReporter.format(source, throwable)
         }
     }
+    val transfer = remember {
+        FileTransferModule(
+            context = context.applicationContext,
+            controller = controller,
+            historyStore = historyStore,
+            preferences = preferences,
+            onStatus = { status = it },
+            onError = { errorTrace = it },
+        )
+    }
+    transfer.onHistoryChanged = { history = historyStore.load() }
 
     fun historyLimit() = preferences.getInt(HISTORY_LIMIT_KEY, 10)
-
-    fun sendHistory() {
-        val items = JSONArray()
-        historyStore.load().forEach { entry ->
-            items.put(JSONObject().put("id", entry.id).put("name", entry.name.substringAfterLast('/')))
-        }
-        controller.sendJson(
-            JSONObject().put("type", "history_list").put("items", items)
-        ) { result ->
-            if (result != "sent") status = resources.getString(R.string.history_send_failed, result)
-        }
-    }
-
-    fun sendHistoryError(message: String) {
-        controller.sendJson(
-            JSONObject().put("type", "history_error").put("message", message)
-        ) { result ->
-            status = if (result == "sent") message else resources.getString(R.string.history_error_send_failed, result)
-        }
-    }
-
-    fun positionText(reader: Reader, offset: Int, through: Boolean = false): String {
-        val (phrase, value) = reader.describe(offset, through)
-        return resources.getString(phrase, value)
-    }
-
-    /** User-facing text for a failure; known cases are translated instead of raw messages. */
-    fun errorText(error: Throwable): String = when (error) {
-        is OpenLocalFileException -> resources.getString(R.string.failed_open_local_file, error.name)
-        else -> error.message ?: error.javaClass.simpleName
-    }
-
     fun chunkSize() = preferences.getInt(CHUNK_SIZE_KEY, FileTransfer.DEFAULT_CHUNK_SIZE)
 
     /**
@@ -185,342 +145,15 @@ private fun DataSyncScreen(incomingUri: Uri? = null, onIncomingHandled: () -> Un
     fun editFormat(entry: ReadingHistory): DocumentFormat =
         editBackends.firstOrNull { it.id == editBackend } ?: historyStore.format(entry)
 
-    fun handleSentPart(reader: Reader, part: FileTransfer.Part, result: String) {
-        if (result == "sent") {
-            reader.markSent()
-            activeHistoryId.value?.let {
-                historyStore.updatePosition(it, part.startOffset, activeChapter.value, historyLimit())
-                history = historyStore.load()
-            }
-            val position = positionText(reader, reader.currentOffset, through = true)
-            status = resources.getString(if (reader.isComplete) R.string.sent_complete else R.string.sent_next, position)
-        } else {
-            status = result
-            if (remoteHistoryRequest.value) {
-                remoteHistoryRequest.value = false
-                sendHistoryError(resources.getString(R.string.send_content_failed, result))
-            }
-        }
-    }
-
-    /**
-     * Sends [part] with its [images]; [onResult] gets "sent" or an error. [offerSkip] is
-     * only true for forward paging (the skip button looks at the parts after this one).
-     */
-    fun sendPage(
-        reader: Reader,
-        part: FileTransfer.Part,
-        images: List<ReadingImage>,
-        offerSkip: Boolean,
-        onResult: (String) -> Unit
-    ) {
-        if (images.isEmpty()) {
-            controller.sendText(part.text, onResult)
-            return
-        }
-        // Content keys name the image files on the watch: a different picture always gets a
-        // different path. Index-based names repeated across files/launches, and the watch's
-        // <image> showed its cached old picture for a reused path.
-        val keys = images.map { WatchImageEncoder.contentKey(it.bytes) }
-        fun sendImage(imageIndex: Int) {
-            if (imageIndex >= images.size) {
-                val page = JSONArray()
-                images.forEachIndexed { index, image ->
-                    page.put(
-                        JSONObject().put("type", "image").put("id", index).put("available", image.bytes.isNotEmpty())
-                            .put("alt", image.alt).put("width", image.width).put("height", image.height)
-                            .put("key", keys[index])
-                    )
-                }
-                page.put(JSONObject().put("type", "text").put("content", part.text))
-                // Page ends with an image and more image-only pages follow: let the watch skip them.
-                val skipImages = offerSkip && reader.skipImages && part.text.isEmpty() && reader.nextIsImageOnly()
-                controller.sendJson(JSONObject().put("type", "page").put("items", page).put("skipImages", skipImages), onResult)
-                return
-            }
-            val image = images[imageIndex]
-            // Multiple of 3 so base64 chunks carry no padding; ~8 KB per bridge message.
-            val chunkSize = 6 * 1024
-            fun sendChunk(offset: Int) {
-                if (offset >= image.bytes.size) {
-                    sendImage(imageIndex + 1)
-                    return
-                }
-                val end = minOf(offset + chunkSize, image.bytes.size)
-                controller.sendImageChunk(imageIndex, keys[imageIndex], offset, image.bytes.size, image.bytes.copyOfRange(offset, end)) { result ->
-                    if (result == "sent") {
-                        sendChunk(end)
-                    } else {
-                        controller.sendText(part.text, onResult)
-                    }
-                }
-            }
-            sendChunk(0)
-        }
-        sendImage(0)
-    }
-
-    /** Prepares [part]'s images off the main thread, then sends the page (forward or back). */
-    fun sendPart(reader: Reader, part: FileTransfer.Part, offerSkip: Boolean, onResult: (String) -> Unit) {
-        val display = watchDisplay.value
-        val maxImageBytes = imageLimitBytes(context)
-        val reducePercent = imageReducePercent(context)
-        // Image extraction and re-encoding are slow; keep them off the main thread.
-        ioExecutor.execute {
-            val prepared = runCatching {
-                reader.imagesAt(part.startOffset).map { image ->
-                    WatchImageEncoder.encode(image, display, maxImageBytes, reducePercent) ?: image.copy(bytes = ByteArray(0))
-                }
-            }
-            mainHandler.post {
-                prepared.onFailure {
-                    errorTrace = CrashReporter.format("Preparing page images", it)
-                    controller.sendText(part.text, onResult)
-                }.onSuccess { images -> sendPage(reader, part, images, offerSkip, onResult) }
-            }
-        }
-    }
-
-    fun sendNextPart() {
-        val reader = readerState.value ?: run {
-            status = resources.getString(R.string.no_active_transfer)
-            return
-        }
-        val part = reader.nextPart() ?: run {
-            val source = activeSource.value
-            if (source == null || !source.chaptered) {
-                status = resources.getString(R.string.no_unsent_content)
-                return
-            }
-            // Current chapter is finished: continue with the next chapter.
-            status = resources.getString(R.string.preparing_next_chapter)
-            val current = activeChapter.value
-            ioExecutor.execute {
-                val next = runCatching { source.chapters().firstOrNull { it.index > current } }
-                mainHandler.post {
-                    next.onFailure {
-                        errorTrace = CrashReporter.format("Opening next chapter", it)
-                        status = resources.getString(R.string.next_chapter_failed, errorText(it))
-                    }.onSuccess { chapter ->
-                        if (chapter == null) {
-                            status = resources.getString(R.string.end_of_book)
-                            return@onSuccess
-                        }
-                        val chunkSize = preferences.getInt(CHUNK_SIZE_KEY, FileTransfer.DEFAULT_CHUNK_SIZE)
-                        readerState.value = Reader(source, activeFormat.value ?: DocumentFormats.forName(selectedLabel.orEmpty()), chunkSize, 0, chapter.index)
-                        activeChapter.value = chapter.index
-                        sendNextPart()
-                    }
-                }
-            }
-            return
-        }
-        sendPart(reader, part, offerSkip = true) { result -> handleSentPart(reader, part, result) }
-    }
-
-    fun sendPreviousPart() {
-        val reader = readerState.value ?: run {
-            status = resources.getString(R.string.no_active_transfer)
-            return
-        }
-        runCatching { reader.previousPart() }
-            .onSuccess { part ->
-                if (part == null) {
-                    status = resources.getString(R.string.first_page)
-                    return@onSuccess
-                }
-                // Same path as forward paging, so a previous page keeps its images.
-                sendPart(reader, part, offerSkip = false) { result ->
-                    if (result == "sent") {
-                        reader.markPreviousSent()
-                        activeHistoryId.value?.let {
-                            historyStore.updatePosition(it, part.startOffset, activeChapter.value, historyLimit())
-                            history = historyStore.load()
-                        }
-                        status = resources.getString(R.string.sent_from, positionText(reader, part.startOffset))
-                    } else {
-                        status = result
-                    }
-                }
-            }
-            .onFailure { error ->
-                status = resources.getString(R.string.open_failed, errorText(error))
-            }
-    }
-
-    fun startTransfer(
-        source: TextSource,
-        format: DocumentFormat,
-        label: String,
-        length: Int? = null,
-        offset: Int = 0,
-        historyId: String? = null,
-        chapter: Int = 0
-    ) {
-        val chunkSize = preferences.getInt(CHUNK_SIZE_KEY, FileTransfer.DEFAULT_CHUNK_SIZE)
-        readerState.value = Reader(source, format, chunkSize, offset, chapter)
-        activeFormat.value = format
-        activeSource.value = source
-        activeHistoryId.value = historyId
-        activeChapter.value = chapter
-        selectedLabel = label
-        val reader = readerState.value ?: return
-        status = resources.getString(
-            R.string.sending_from,
-            positionText(reader, if (length == null) offset else offset.coerceIn(0, length))
-        )
-        sendNextPart()
-    }
-
-    fun openSource(
-        source: TextSource,
-        format: DocumentFormat,
-        label: String,
-        offset: Int = 0,
-        historyId: String? = null,
-        chapter: Int = 0,
-        chooseChapter: Boolean = false
-    ) {
-        if (!source.chaptered) {
-            startTransfer(source, format, label, offset = offset, historyId = historyId)
-            return
-        }
-        status = resources.getString(R.string.preparing_epub)
-        ioExecutor.execute {
-            runCatching {
-                source.chapters()
-            }
-                .onSuccess { chapters ->
-                    mainHandler.post {
-                        if (chapters.isNotEmpty() && (historyId == null || chooseChapter)) {
-                            chapterDialog = chapters
-                            chapterDialogAction = { selected ->
-                                chapterDialog = null
-                                chapterDialogAction = null
-                                status = resources.getString(R.string.preparing_chapter)
-                                historyId?.let {
-                                    historyStore.updatePosition(it, 0, selected.index, historyLimit())
-                                    history = historyStore.load()
-                                }
-                                startTransfer(source, format, label, offset = 0, historyId = historyId, chapter = selected.index)
-                            }
-                        } else {
-                            startTransfer(source, format, label, offset = offset, historyId = historyId, chapter = chapter)
-                        }
-                    }
-                }
-                .onFailure { error ->
-                    mainHandler.post { status = resources.getString(R.string.open_failed, errorText(error)) }
-                }
-        }
-    }
-
-    chapterDialog?.let { chapters ->
-        AlertDialog(
-            onDismissRequest = {
-                chapterDialog = null
-                chapterDialogAction = null
-            },
-            title = { Text(stringResource(R.string.select_chapter)) },
-            text = {
-                Column(Modifier.verticalScroll(rememberScrollState())) {
-                    chapters.forEach { item ->
-                        Button(
-                            onClick = { chapterDialogAction?.invoke(item) },
-                            modifier = Modifier.fillMaxWidth()
-                            ) { Text("${item.index + 1}. ${item.title}") }
-                    }
-                }
-            },
-            confirmButton = {}
-        )
-    }
-
-    fun resume(entry: ReadingHistory) {
-        runCatching { historyStore.format(entry).let { it to historyStore.source(entry, it) } }
-            .onSuccess { (format, source) ->
-                openSource(source, format, entry.name, offset = entry.offset, historyId = entry.id, chapter = entry.chapter)
-            }
-            .onFailure { status = resources.getString(R.string.open_failed, errorText(it)) }
-    }
-
-    /** Adds a picked file to history with the chosen backend and opens it (call off the main thread). */
-    fun addAndOpen(uri: Uri, name: String, format: DocumentFormat, forceBackup: Boolean = false) {
-        runCatching {
-            val backupOnSend = preferences.getBoolean(BACKUP_ON_SEND_KEY, false) || forceBackup
-            val entry = historyStore.addUri(uri, name, backupOnSend, historyLimit(), backend = format.id)
-            val source = historyStore.source(entry, format)
-            mainHandler.post {
-                history = historyStore.load()
-                openSource(source, format, entry.name, offset = entry.offset, historyId = entry.id, chooseChapter = true)
-            }
-        }.onFailure { error ->
-            mainHandler.post { status = resources.getString(R.string.file_read_failed, errorText(error)) }
-        }
-    }
-
-    backendDialog?.let { backends ->
-        AlertDialog(
-            onDismissRequest = {
-                backendDialog = null
-                backendDialogAction = null
-            },
-            title = { Text(stringResource(R.string.select_backend)) },
-            text = {
-                Column(Modifier.verticalScroll(rememberScrollState())) {
-                    backends.forEach { format ->
-                        Button(
-                            onClick = { backendDialogAction?.invoke(format) },
-                            modifier = Modifier.fillMaxWidth()
-                        ) { Text(stringResource(format.description)) }
-                    }
-                }
-            },
-            confirmButton = {}
-        )
-    }
-
-    /**
-     * Opens a file chosen in the picker or handed over by another app. Other apps grant
-     * only temporary access; when it cannot be kept, the file is backed up so the history
-     * entry still opens later.
-     */
-    fun openPicked(uri: Uri) {
-        ioExecutor.execute {
-            runCatching {
-                val persisted = runCatching {
-                    context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                }.isSuccess
-                val name = historyStore.displayName(uri)
-                val backends = DocumentFormats.backendsFor(historyStore.mimeType(uri, name))
-                if (backends.size > 1) {
-                    // Several backends can open this type: ask first (before the chapter dialog).
-                    mainHandler.post {
-                        backendDialog = backends
-                        backendDialogAction = { format ->
-                            backendDialog = null
-                            backendDialogAction = null
-                            ioExecutor.execute { addAndOpen(uri, name, format, forceBackup = !persisted) }
-                        }
-                    }
-                } else {
-                    addAndOpen(uri, name, backends.firstOrNull() ?: DocumentFormats.forName(name), forceBackup = !persisted)
-                }
-            }.onFailure { error ->
-                mainHandler.post { status = resources.getString(R.string.file_read_failed, errorText(error)) }
-            }
-        }
-    }
-
     val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
-        if (uri != null) openPicked(uri)
+        if (uri != null) transfer.openPicked(uri)
     }
 
     // A file from another app: show the File tab and open it like a picked file.
     LaunchedEffect(incomingUri) {
         val uri = incomingUri ?: return@LaunchedEffect
         selectedTab = 1
-        openPicked(uri)
+        transfer.openPicked(uri)
         onIncomingHandled()
     }
 
@@ -544,7 +177,7 @@ private fun DataSyncScreen(incomingUri: Uri? = null, onIncomingHandled: () -> Un
         // Every watch action carries contentWidth/pixelRatio; reading them from any action
         // (not only the handshake) keeps a restarted phone app from using stale sizes.
         controller.onAction = { request ->
-            WatchDisplay.fromMessage(request)?.let { watchDisplay.value = it }
+            WatchDisplay.fromMessage(request)?.let { transfer.watchDisplay = it }
         }
         controller.registerActionCallback("protocol") { request ->
             val compatible = request.optString("version") == PROTOCOL_VERSION
@@ -552,36 +185,16 @@ private fun DataSyncScreen(incomingUri: Uri? = null, onIncomingHandled: () -> Un
                 JSONObject().put("type", "protocol").put("version", PROTOCOL_VERSION).put("compatible", compatible)
             ) { result -> if (result != "sent") status = resources.getString(R.string.protocol_failed, result) }
         }
-        controller.registerActionCallback("next") { sendNextPart() }
-        controller.registerActionCallback("skip_images") {
-            readerState.value?.takeIf { it.skipImages }?.skipImageOnlyParts()
-            sendNextPart()
-        }
-        controller.registerActionCallback("previous") { sendPreviousPart() }
-        controller.registerActionCallback("reset") {
-            readerState.value = null
-            activeHistoryId.value = null
-            selectedLabel = null
-            remoteHistoryRequest.value = false
-            status = resources.getString(R.string.transfer_reset)
-        }
+        controller.registerActionCallback("next") { transfer.sendNextPart() }
+        controller.registerActionCallback("skip_images") { transfer.skipImagesAndSendNext() }
+        controller.registerActionCallback("previous") { transfer.sendPreviousPart() }
+        controller.registerActionCallback("reset") { transfer.reset() }
         controller.registerActionCallback("received") {
             status = resources.getString(R.string.watch_displayed)
         }
-        controller.registerActionCallback("history_list") { sendHistory() }
+        controller.registerActionCallback("history_list") { transfer.sendHistory() }
         controller.registerActionCallback("history_open") { request ->
-            val id = request.optString("id")
-            val entry = historyStore.load().firstOrNull { it.id == id }
-            if (entry == null) {
-                sendHistoryError(resources.getString(R.string.history_missing))
-            } else {
-                runCatching { historyStore.format(entry).let { it to historyStore.source(entry, it) } }
-                    .onSuccess { (format, source) ->
-                        remoteHistoryRequest.value = true
-                        openSource(source, format, entry.name, offset = entry.offset, historyId = entry.id, chapter = entry.chapter)
-                    }
-                    .onFailure { sendHistoryError(resources.getString(R.string.history_open_failed, entry.name, errorText(it))) }
-            }
+            transfer.openHistoryFromWatch(request)
         }
     }
 
@@ -596,8 +209,50 @@ private fun DataSyncScreen(incomingUri: Uri? = null, onIncomingHandled: () -> Un
         controller.connect(onStatus = { status = it })
         onDispose {
             controller.close()
-            ioExecutor.shutdownNow()
+            transfer.shutdown()
         }
+    }
+
+    transfer.chapterDialog?.let { chapters ->
+        AlertDialog(
+            onDismissRequest = {
+                transfer.chapterDialog = null
+                transfer.chapterDialogAction = null
+            },
+            title = { Text(stringResource(R.string.select_chapter)) },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    chapters.forEach { item ->
+                        Button(
+                            onClick = { transfer.chapterDialogAction?.invoke(item) },
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text("${item.index + 1}. ${item.title}") }
+                    }
+                }
+            },
+            confirmButton = {}
+        )
+    }
+
+    transfer.backendDialog?.let { backends ->
+        AlertDialog(
+            onDismissRequest = {
+                transfer.backendDialog = null
+                transfer.backendDialogAction = null
+            },
+            title = { Text(stringResource(R.string.select_backend)) },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    backends.forEach { format ->
+                        Button(
+                            onClick = { transfer.backendDialogAction?.invoke(format) },
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text(stringResource(format.description)) }
+                    }
+                }
+            },
+            confirmButton = {}
+        )
     }
 
     errorTrace?.let { trace ->
@@ -625,7 +280,7 @@ private fun DataSyncScreen(incomingUri: Uri? = null, onIncomingHandled: () -> Un
                 Button(onClick = {
                     historyStore.delete(entry.id)
                     history = historyStore.load()
-                    if (activeHistoryId.value == entry.id) activeHistoryId.value = null
+                    if (transfer.activeHistoryId == entry.id) transfer.activeHistoryId = null
                     editingId = null
                     historyEditMode = false
                     deleteEntry = null
@@ -684,7 +339,7 @@ private fun DataSyncScreen(incomingUri: Uri? = null, onIncomingHandled: () -> Un
                         )
                         Button(
                             onClick = {
-                                startTransfer(
+                                transfer.startTransfer(
                                     StringTextSource(input),
                                     DocumentFormats.forMime(MimeType.TEXT),
                                     resources.getString(R.string.text_input),
@@ -718,8 +373,8 @@ private fun DataSyncScreen(incomingUri: Uri? = null, onIncomingHandled: () -> Un
                             onClick = { filePicker.launch(DOCUMENT_MIME_TYPES) },
                             modifier = Modifier.fillMaxWidth()
                         ) { Text(stringResource(R.string.send_file)) }
-                        selectedLabel?.let { Text(stringResource(R.string.active_document, it)) }
-                        readerState.value?.let {
+                        transfer.selectedLabel?.let { Text(stringResource(R.string.active_document, it)) }
+                        transfer.reader?.let {
                             Text(stringResource(it.positionUnit.value, it.positionUnit.display(it.currentOffset, chunkSize(), it.chapter)))
                         }
                         HistoryView(
@@ -731,7 +386,7 @@ private fun DataSyncScreen(incomingUri: Uri? = null, onIncomingHandled: () -> Un
                             editName = editName,
                             editSource = editSource,
                             editBackup = editBackup,
-                            onEntryClick =(::resume),
+                            onEntryClick = transfer::resume,
                             onCollapse = { editingId = null; editChapterExpanded = false },
                             onEdit = { entry ->
                                 editingId = entry.id
@@ -777,7 +432,7 @@ private fun DataSyncScreen(incomingUri: Uri? = null, onIncomingHandled: () -> Un
                                             editingId = null
                                             historyEditMode = false
                                             status = resources.getString(R.string.history_saved)
-                                        }.onFailure { status = resources.getString(R.string.history_save_failed, errorText(it)) }
+                                        }.onFailure { status = resources.getString(R.string.history_save_failed, transfer.errorText(it)) }
                                     }
                                 }
                             },
