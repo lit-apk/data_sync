@@ -50,6 +50,7 @@ internal const val PREFERENCES = "data_sync_settings"
 internal const val CHUNK_SIZE_KEY = "chunk_size"
 internal const val HISTORY_LIMIT_KEY = "history_limit"
 internal const val BACKUP_ON_SEND_KEY = "backup_on_send"
+internal const val SKIP_ALL_IMAGES_KEY = "skip_all_images"
 
 private data class NumberSetting(
     val key: String,
@@ -70,10 +71,11 @@ private val NUMBER_SETTINGS = listOf(
 private data class BooleanSetting(
     val key: String,
     val labelRes: Int,
-    val default: Boolean,
+    val default: Boolean = false,
 )
 private val BOOLEAN_SETTINGS = listOf(
-    BooleanSetting(BACKUP_ON_SEND_KEY, R.string.backup_when_sending, false),
+    BooleanSetting(BACKUP_ON_SEND_KEY, R.string.backup_when_sending),
+    BooleanSetting(SKIP_ALL_IMAGES_KEY, R.string.skip_all_images),
 )
 
 class SettingsActivity : ComponentActivity() {

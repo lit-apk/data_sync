@@ -6,6 +6,7 @@
     <string name="max_characters">每条消息的最大字符数</string>
     <string name="history_entries">阅读历史条目数</string>
     <string name="backup_when_sending">发送时在应用内备份文件</string>
+    <string name="skip_all_images">跳过所有图片</string>
     <string name="save_settings">保存设置</string>
     <string name="save_changes">保存更改？</string>
     <string name="settings_modified">设置已修改。</string>

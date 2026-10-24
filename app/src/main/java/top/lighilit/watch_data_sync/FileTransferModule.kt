@@ -107,10 +107,10 @@ internal class FileTransferModule(
     }
 
     /**
-     * Sends [part] with its [images]; [onResult] gets "sent" or an error. [offerSkip] is
+     * Sends [part] with [images]; [onResult] gets "sent" or an error. [offerSkip] is
      * only true for forward paging (the skip button looks at the parts after this one).
      */
-    private fun sendPage(
+    private fun sendPartWithImages(
         reader: Reader,
         part: FileTransfer.Part,
         images: List<ReadingImage>,
@@ -165,6 +165,10 @@ internal class FileTransferModule(
 
     /** Prepares [part]'s images off the main thread, then sends the page (forward or back). */
     private fun sendPart(reader: Reader, part: FileTransfer.Part, offerSkip: Boolean, onResult: (String) -> Unit) {
+        if (preferences.getBoolean(SKIP_ALL_IMAGES_KEY, false)) {
+            controller.sendText(part.text, onResult)
+            return
+        }
         val display = watchDisplay
         val maxImageBytes = imageLimitBytes(context)
         val reducePercent = imageReducePercent(context)
@@ -179,7 +183,7 @@ internal class FileTransferModule(
                 prepared.onFailure {
                     onError(CrashReporter.format("Preparing page images", it))
                     controller.sendText(part.text, onResult)
-                }.onSuccess { images -> sendPage(reader, part, images, offerSkip, onResult) }
+                }.onSuccess { images -> sendPartWithImages(reader, part, images, offerSkip, onResult) }
             }
         }
     }
