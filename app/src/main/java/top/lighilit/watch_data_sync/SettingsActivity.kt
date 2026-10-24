@@ -36,6 +36,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.SnapshotStateMap
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.compose.ui.platform.LocalResources
@@ -66,6 +67,14 @@ private val NUMBER_SETTINGS = listOf(
     NumberSetting(IMAGE_SIZE_KEY, R.string.image_size, R.string.image_size_range, DEFAULT_IMAGE_SIZE_KB, 10_240),
     NumberSetting(IMAGE_REDUCE_KEY, R.string.image_reduce, R.string.image_reduce_range, DEFAULT_IMAGE_REDUCE_PERCENT, 100),
 )
+private data class BooleanSetting(
+    val key: String,
+    val labelRes: Int,
+    val default: Boolean,
+)
+private val BOOLEAN_SETTINGS = listOf(
+    BooleanSetting(BACKUP_ON_SEND_KEY, R.string.backup_when_sending, false),
+)
 
 class SettingsActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -88,17 +97,17 @@ private fun SettingsScreen(onBack: () -> Unit) {
     val historyStore = remember { ReadingHistoryStore(context.applicationContext) }
     var status by remember { mutableStateOf("") }
     var savedValues by rememberSaveable {
-        mutableStateOf(NUMBER_SETTINGS.associate { it.key to preferences.getInt(it.key, it.default).toString() })
+        mutableStateOf(
+             NUMBER_SETTINGS.associate { it.key to preferences.getInt(it.key, it.default) as Any } +
+            BOOLEAN_SETTINGS.associate { it.key to preferences.getBoolean(it.key, it.default) as Any }
+        )
     }
-    var values by rememberSaveable { mutableStateOf(savedValues) }
-    var backupOnSend by rememberSaveable {
-        mutableStateOf(preferences.getBoolean(BACKUP_ON_SEND_KEY, false))
-    }
-    var savedBackupOnSend by rememberSaveable { mutableStateOf(backupOnSend) }
+    // SnapshotStateMap: in-place index-set is observable per entry, so no map rebuild on each edit.
+    val values = remember { SnapshotStateMap<String, Any>().apply { putAll(savedValues) } }
     var showLeaveDialog by rememberSaveable { mutableStateOf(false) }
     val controller = remember { DataSyncController(context.applicationContext) }
 
-    val hasUnsavedChanges = values != savedValues || backupOnSend != savedBackupOnSend
+    val hasUnsavedChanges = values != savedValues
 
     fun showAndToast(msg: String) {
         status = msg
@@ -108,23 +117,61 @@ private fun SettingsScreen(onBack: () -> Unit) {
     fun saveSettings(): Boolean {
         val prefEdit = preferences.edit()
         for (setting in NUMBER_SETTINGS) {
-            val value = values[setting.key]?.toIntOrNull()
-            if (value == null || value !in setting.min..setting.max) {
+            fun numberSetStatus() {
                 showAndToast(resources.getString(setting.rangeRes, setting.min, setting.max))
+            }
+            val any = values[setting.key]
+            // was Int on initial, String if modified via TextField Input widget
+            val value = if (any is Int) {
+                any as Int
+            } else {
+                (any as String).toIntOrNull()?.apply {
+                    assert(this is Int)
+                    values[setting.key] = this
+                } ?: run {
+                    // XXX:invalid_int
+                    // if cannot parse as Int, keep type in `values` still as String
+                    //   see `fun changesUnsaved` for how to handle
+                    numberSetStatus()
+                    return false
+                }
+            }
+            if (value !in setting.min..setting.max) {
+                numberSetStatus()
                 return false
             }
             prefEdit.putInt(setting.key, value)
         }
-        prefEdit.putBoolean(BACKUP_ON_SEND_KEY, backupOnSend)
+        for (setting in BOOLEAN_SETTINGS) {
+            prefEdit.putBoolean(setting.key, values[setting.key] as Boolean)
+        }
         prefEdit.apply()
-        savedValues = values
-        savedBackupOnSend = backupOnSend
-        historyStore.trim(values[HISTORY_LIMIT_KEY]!!.toInt())
+        savedValues = values.toMap()
+        historyStore.trim(values[HISTORY_LIMIT_KEY] as Int)
         showAndToast(resources.getString(R.string.settings_saved))
         return true
     }
 
+    fun changesUnsaved(): Boolean {
+        for (setting in NUMBER_SETTINGS) {
+            val any = values[setting.key]
+            if (any is String) {
+                // XXX:invalid_int
+                // see `fun saveSettings` above, String meant cannot parse, which implies it's modified
+                return true
+            }
+            val eq = (any as Int) == (savedValues[setting.key] as Int)
+            if (!eq) return true
+        }
+        for (setting in BOOLEAN_SETTINGS) {
+            val eq = (values[setting.key] as Boolean) == (savedValues[setting.key] as Boolean)
+            if (!eq) return true
+        }
+        return false
+    }
+
     fun requestLeave() {
+        val hasUnsavedChanges = changesUnsaved()
         if (hasUnsavedChanges) showLeaveDialog = true else onBack()
     }
 
@@ -188,13 +235,17 @@ private fun SettingsScreen(onBack: () -> Unit) {
                 )
             }
             NUMBER_SETTINGS.forEach { setting ->
-                SettingsNumberField(stringResource(setting.labelRes), values[setting.key] ?: "") {
-                    if (it.all(Char::isDigit)) values = values.toMutableMap().apply { this[setting.key] = it }
+                SettingsNumberField(stringResource(setting.labelRes), values[setting.key].toString()) {
+                    values[setting.key] = it
                 }
             }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text(stringResource(R.string.backup_when_sending))
-                Checkbox(backupOnSend, { backupOnSend = it })
+            BOOLEAN_SETTINGS.forEach { setting ->
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text(stringResource(setting.labelRes))
+                    Checkbox(values[setting.key] as Boolean,
+                        { values[setting.key] = it }
+                    )
+                }
             }
             Button(
                 onClick = { saveSettings() },
