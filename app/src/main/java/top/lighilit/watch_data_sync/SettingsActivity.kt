@@ -2,6 +2,7 @@ package top.lighilit.watch_data_sync
 
 import android.content.Context
 import android.os.Bundle
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -114,7 +115,9 @@ private fun SettingsScreen(onBack: () -> Unit) {
         savedValues = values
         savedBackupOnSend = backupOnSend
         historyStore.trim(values[HISTORY_LIMIT_KEY]!!.toInt())
-        status = resources.getString(R.string.settings_saved)
+        val saved_msg = resources.getString(R.string.settings_saved)
+        status = saved_msg
+        Toast.makeText(context, saved_msg, Toast.LENGTH_SHORT).show()
         return true
     }
 
