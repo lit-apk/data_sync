@@ -100,12 +100,17 @@ private fun SettingsScreen(onBack: () -> Unit) {
 
     val hasUnsavedChanges = values != savedValues || backupOnSend != savedBackupOnSend
 
+    fun showAndToast(msg: String) {
+        status = msg
+        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+    }
+
     fun saveSettings(): Boolean {
         val prefEdit = preferences.edit()
         for (setting in NUMBER_SETTINGS) {
             val value = values[setting.key]?.toIntOrNull()
             if (value == null || value !in setting.min..setting.max) {
-                status = resources.getString(setting.rangeRes, setting.min, setting.max)
+                showAndToast(resources.getString(setting.rangeRes, setting.min, setting.max))
                 return false
             }
             prefEdit.putInt(setting.key, value)
@@ -115,9 +120,7 @@ private fun SettingsScreen(onBack: () -> Unit) {
         savedValues = values
         savedBackupOnSend = backupOnSend
         historyStore.trim(values[HISTORY_LIMIT_KEY]!!.toInt())
-        val saved_msg = resources.getString(R.string.settings_saved)
-        status = saved_msg
-        Toast.makeText(context, saved_msg, Toast.LENGTH_SHORT).show()
+        showAndToast(resources.getString(R.string.settings_saved))
         return true
     }
 
