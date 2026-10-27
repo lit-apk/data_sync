@@ -27,7 +27,9 @@ enum class MimeType(
     PDF("application/pdf", listOf("pdf")),
     CBZ("application/vnd.comicbook+zip", listOf("cbz"), aliases = listOf("application/x-cbz")),
     FB2("application/x-fictionbook+xml", listOf("fb2"), aliases = listOf("application/x-fictionbook")),
-    MOBI("application/x-mobipocket-ebook", listOf("mobi", "prc", "azw"));
+    MOBI("application/x-mobipocket-ebook", listOf("mobi", "prc", "azw")),
+    IMAGE("image/jpeg", listOf("jpg", "jpeg", "png"), pickerType = "image/*",
+        aliases = listOf("image/png", "image/gif", "image/webp", "image/bmp"));
 
     companion object {
         /** By file extension; unknown extensions are read as plain text. */

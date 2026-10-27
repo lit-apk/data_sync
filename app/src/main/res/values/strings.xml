@@ -105,6 +105,7 @@
     <string name="backend_pdf">PDF: each page as an image</string>
     <string name="backend_pdf_rich">PDF: text and images, page by page</string>
     <string name="backend_cbz">Comic: one image per page</string>
+    <string name="backend_image">Image: sent as a single picture</string>
     <string name="failed_open_local_file">Failed to open %1$s, maybe not a local file?</string>
     <string name="background_unrestricted">Background: not restricted; the watch can page while the phone is locked</string>
     <string name="background_restricted">Background: restricted by battery saving; the watch may stop paging while the phone is locked</string>
