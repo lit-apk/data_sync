@@ -17,11 +17,11 @@ internal class EpubArchive(private val openDescriptor: () -> ParcelFileDescripto
     }
 
     private val byPath: Map<String, SeekableZip.Entry> by lazy {
-        zip.entries.associateBy { EpubTextExtractor.normalizeForSource(it.name) }
+        zip.entries.associateBy { EpubRichFormat.normalizeForSource(it.name) }
     }
 
     fun entryBytes(path: String): ByteArray? = synchronized(this) {
-        byPath[EpubTextExtractor.normalizeForSource(path)]?.let(zip::read)
+        byPath[EpubRichFormat.normalizeForSource(path)]?.let(zip::read)
     }
 
     fun entryText(path: String): String? = entryBytes(path)?.toString(Charsets.UTF_8)

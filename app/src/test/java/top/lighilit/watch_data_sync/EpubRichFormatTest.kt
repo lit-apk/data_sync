@@ -7,7 +7,7 @@ import java.io.ByteArrayOutputStream
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
-class EpubTextExtractorTest {
+class EpubRichFormatTest {
     @Test
     fun extractsTextInSpineOrder() {
         val epub = buildEpub(
@@ -25,7 +25,7 @@ class EpubTextExtractorTest {
             )
         )
 
-        val text = EpubTextExtractor.extract(ByteArrayInputStream(epub))
+        val text = EpubRichFormat.readText(ByteArrayInputStream(epub), "<string>")
 
         assertEquals(
             "Chapter One\n\nHello & welcome.\n\nSecond line.\n\nNext chapter.",
@@ -43,7 +43,7 @@ class EpubTextExtractorTest {
                     "<html><body><p>Alpha &amp; beta.</p><p>Gamma.</p></body></html>"
             )
         )
-        val source = EpubTextExtractor.source { ByteArrayInputStream(epub) }
+        val source = EpubRichFormat.source { ByteArrayInputStream(epub) }
 
         assertEquals(SourcePart("Alpha &", 7, false), source.readPart(0, 7))
         assertEquals(SourcePart(" beta.", 13, false), source.readPart(7, 6))
@@ -144,7 +144,7 @@ class EpubTextExtractorTest {
                 """.trimIndent()
             )
         )
-        val text = EpubTextExtractor.source { ByteArrayInputStream(epub) }.readPart(0, maxchars)!!.text
+        val text = EpubRichFormat.source { ByteArrayInputStream(epub) }.readPart(0, maxchars)!!.text
 	return text
     }
 }

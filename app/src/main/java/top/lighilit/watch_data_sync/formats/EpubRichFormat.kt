@@ -12,8 +12,64 @@ import java.util.zip.ZipInputStream
 import javax.xml.parsers.DocumentBuilderFactory
 import org.w3c.dom.Element
 
+
+internal object HtmlTextExtractor {
+    /** HTML -> plain text, shared with other HTML-based backends (MOBI). */
+    internal fun htmlToTextForSource(html: String): String {
+        var text = html
+        text = Regex("<!--.*?-->", RegexOption.DOT_MATCHES_ALL).replace(text, "")
+        text = Regex("(?is)<head\\b[^>]*>.*?</head\\s*>").replace(text, "")
+        text = Regex("(?is)<script\\b[^>]*>.*?</script\\s*>").replace(text, "")
+        text = Regex("(?is)<style\\b[^>]*>.*?</style\\s*>").replace(text, "")
+        text = Regex("(?i)<br\\s*/?>").replace(text, "\n")
+        text = Regex("(?i)</(p|div|h[1-6]|li|tr|blockquote|section|article)>").replace(text, "\n")
+        text = Regex("<[^>]*>").replace(text, "")
+        text = decodeEntitiesForSource(text)
+        return text.lines()
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .joinToString("\n\n")
+    }
+
+
+    internal fun decodeEntitiesForSource(text: String): String {
+        return Regex("&(#x[0-9a-fA-F]+|#\\d+|[a-zA-Z]+);").replace(text) { match ->
+            val body = match.groupValues[1]
+            when {
+                body.startsWith("#x", ignoreCase = true) ->
+                    body.substring(2).toIntOrNull(16)?.let { codePointToString(it) } ?: match.value
+                body.startsWith("#") ->
+                    body.substring(1).toIntOrNull()?.let { codePointToString(it) } ?: match.value
+                else -> NAMED_ENTITIES[body] ?: match.value
+            }
+        }
+    }
+
+    private fun codePointToString(codePoint: Int): String =
+        String(Character.toChars(codePoint))
+
+    private val NAMED_ENTITIES = mapOf(
+        "amp" to "&",
+        "lt" to "<",
+        "gt" to ">",
+        "quot" to "\"",
+        "apos" to "'",
+        "nbsp" to " ",
+        "mdash" to "\u2014",
+        "ndash" to "\u2013",
+        "hellip" to "\u2026",
+        "ldquo" to "\u201C",
+        "rdquo" to "\u201D",
+        "lsquo" to "\u2018",
+        "rsquo" to "\u2019",
+        "copy" to "\u00A9",
+        "reg" to "\u00AE",
+        "trade" to "\u2122"
+    )
+}
+
 @DocumentBackend(MimeType.EPUB)
-internal object EpubTextExtractor : DocumentFormat {
+internal object EpubRichFormat : DocumentFormat {
     override val description = R.string.backend_chaptered_rich
     override val richText = true
     override val chaptered = true
@@ -30,7 +86,8 @@ internal object EpubTextExtractor : DocumentFormat {
         EpubTextSource({ file.inputStream() }, EpubArchive { ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY) })
     override fun readText(input: InputStream, name: String) = extract(input)
 
-    fun source(openStream: () -> InputStream): TextSource = EpubTextSource(openStream)
+    // XXX: for test only
+    internal fun source(openStream: () -> InputStream): TextSource = EpubTextSource(openStream)
 
     internal fun parseContainerRootfileForSource(xml: String) = parseContainerRootfile(xml)
     internal fun parseManifestForSource(xml: String) = parseManifest(xml)
@@ -42,7 +99,7 @@ internal object EpubTextExtractor : DocumentFormat {
     internal fun parseSpineTocForSource(xml: String) = parseSpineToc(xml)
     internal fun parseNcxIdForSource(xml: String) = parseNcxId(xml)
 
-    fun extract(input: InputStream): String {
+    private fun extract(input: InputStream): String {
         val bytes = input.readBytes()
         val container = readEntry(bytes, "META-INF/container.xml")
             ?: error("Not a valid EPUB (missing META-INF/container.xml)")
@@ -54,7 +111,7 @@ internal object EpubTextExtractor : DocumentFormat {
         val chapters = spine
             .mapNotNull { id -> manifest[id]?.let { href -> resolve(base, href) } }
             .mapNotNull { path -> readEntry(bytes, path) }
-        return chapters.joinToString("\n\n") { htmlToText(it) }
+        return chapters.joinToString("\n\n") { HtmlTextExtractor.htmlToTextForSource(it) }
     }
 
     private fun readEntry(bytes: ByteArray, path: String): String? {
@@ -170,64 +227,6 @@ internal object EpubTextExtractor : DocumentFormat {
             match.groupValues[1].toInt(16).toChar().toString()
         }
     }
-
-    private fun htmlToText(html: String): String {
-        var text = html
-        text = Regex("<!--.*?-->", RegexOption.DOT_MATCHES_ALL).replace(text, "")
-        text = Regex("(?is)<head\\b[^>]*>.*?</head\\s*>").replace(text, "")
-        text = Regex("(?is)<script\\b[^>]*>.*?</script\\s*>").replace(text, "")
-        text = Regex("(?is)<style\\b[^>]*>.*?</style\\s*>").replace(text, "")
-        text = Regex("(?i)<br\\s*/?>").replace(text, "\n")
-        text = Regex("(?i)</(p|div|h[1-6]|li|tr|blockquote|section|article)>").replace(text, "\n")
-        text = Regex("<[^>]*>").replace(text, "")
-        text = decodeEntities(text)
-        return text.lines()
-            .map { it.trim() }
-            .filter { it.isNotEmpty() }
-            .joinToString("\n\n")
-    }
-
-    /** HTML -> plain text, shared with other HTML-based backends (MOBI). */
-    internal fun htmlToTextForSource(html: String): String = htmlToText(html)
-
-    internal fun decodeEntitiesForSource(text: String): String {
-        return decodeEntities(text)
-    }
-
-    private fun decodeEntities(text: String): String {
-        return Regex("&(#x[0-9a-fA-F]+|#\\d+|[a-zA-Z]+);").replace(text) { match ->
-            val body = match.groupValues[1]
-            when {
-                body.startsWith("#x", ignoreCase = true) ->
-                    body.substring(2).toIntOrNull(16)?.let { codePointToString(it) } ?: match.value
-                body.startsWith("#") ->
-                    body.substring(1).toIntOrNull()?.let { codePointToString(it) } ?: match.value
-                else -> NAMED_ENTITIES[body] ?: match.value
-            }
-        }
-    }
-
-    private fun codePointToString(codePoint: Int): String =
-        String(Character.toChars(codePoint))
-
-    private val NAMED_ENTITIES = mapOf(
-        "amp" to "&",
-        "lt" to "<",
-        "gt" to ">",
-        "quot" to "\"",
-        "apos" to "'",
-        "nbsp" to " ",
-        "mdash" to "\u2014",
-        "ndash" to "\u2013",
-        "hellip" to "\u2026",
-        "ldquo" to "\u201C",
-        "rdquo" to "\u201D",
-        "lsquo" to "\u2018",
-        "rsquo" to "\u2019",
-        "copy" to "\u00A9",
-        "reg" to "\u00AE",
-        "trade" to "\u2122"
-    )
 }
 
 private class EpubTextSource(
@@ -257,8 +256,8 @@ private class EpubTextSource(
             if (index != imageIndex) return@mapIndexedNotNull null
             val source = Regex("(?i)\\bsrc=[\\\"']([^\\\"']+)").find(match.value)?.groupValues?.get(1)
                 ?: return@mapIndexedNotNull null
-            val bytes = archive?.entryBytes(EpubTextExtractor.resolveForSource(base, source))
-                ?: readEntryBytes(EpubTextExtractor.resolveForSource(base, source)) ?: return@mapIndexedNotNull null
+            val bytes = archive?.entryBytes(EpubRichFormat.resolveForSource(base, source))
+                ?: readEntryBytes(EpubRichFormat.resolveForSource(base, source)) ?: return@mapIndexedNotNull null
             val alt = Regex("(?i)\\balt=[\\\"']([^\\\"']*)").find(match.value)?.groupValues?.get(1).orEmpty()
             // Raw image bytes; WatchImageEncoder sizes and re-encodes them for the watch.
             ReadingImage("chapter-${path.hashCode()}-$index", bytes, "", alt)
@@ -266,13 +265,13 @@ private class EpubTextSource(
     }
 
     private fun readEntryBytes(path: String): ByteArray? {
-        val target = EpubTextExtractor.normalizeForSource(path)
+        val target = EpubRichFormat.normalizeForSource(path)
         entryCache[target]?.let { return it }
         openStream().use { input ->
             ZipInputStream(input).use { zip ->
                 var entry = zip.nextEntry
                 while (entry != null) {
-                    if (EpubTextExtractor.normalizeForSource(entry.name) == target) {
+                    if (EpubRichFormat.normalizeForSource(entry.name) == target) {
                         val bytes = zip.readBytes()
                         entryCache[target] = bytes
                         return bytes
@@ -330,7 +329,7 @@ private class EpubTextSource(
         val container = archive?.entryText("META-INF/container.xml") ?: readEntry("META-INF/container.xml")
         val packageDocument = if (container != null) {
 	   // epub version 3
-            val path = EpubTextExtractor.parseContainerRootfileForSource(container)
+            val path = EpubRichFormat.parseContainerRootfileForSource(container)
             path to (archive?.entryText(path) ?: readEntry(path))
         } else {
 	    // for epub version 2
@@ -340,18 +339,18 @@ private class EpubTextSource(
         val opf = packageDocument.second ?: error("Unable to read EPUB package document")
         return EpubMetadata(
             opfPath.substringBeforeLast('/', ""),
-            EpubTextExtractor.parseManifestForSource(opf),
-            EpubTextExtractor.parseSpineForSource(opf),
-            EpubTextExtractor.parseManifestForSource(opf).let { manifest ->
-                val id = EpubTextExtractor.parseNavigationIdForSource(opf)
+            EpubRichFormat.parseManifestForSource(opf),
+            EpubRichFormat.parseSpineForSource(opf),
+            EpubRichFormat.parseManifestForSource(opf).let { manifest ->
+                val id = EpubRichFormat.parseNavigationIdForSource(opf)
                 id?.let { manifest[it] }
-                    ?: manifest[EpubTextExtractor.parseSpineTocForSource(opf)]
-            }?.let { EpubTextExtractor.resolveForSource(opfPath.substringBeforeLast('/', ""), it) },
-            EpubTextExtractor.parseManifestForSource(opf).let { manifest ->
-                val id = EpubTextExtractor.parseSpineTocForSource(opf)
-                    ?: EpubTextExtractor.parseNcxIdForSource(opf)
+                    ?: manifest[EpubRichFormat.parseSpineTocForSource(opf)]
+            }?.let { EpubRichFormat.resolveForSource(opfPath.substringBeforeLast('/', ""), it) },
+            EpubRichFormat.parseManifestForSource(opf).let { manifest ->
+                val id = EpubRichFormat.parseSpineTocForSource(opf)
+                    ?: EpubRichFormat.parseNcxIdForSource(opf)
                 id?.let { manifest[it] }
-            }?.let { EpubTextExtractor.resolveForSource(opfPath.substringBeforeLast('/', ""), it) }
+            }?.let { EpubRichFormat.resolveForSource(opfPath.substringBeforeLast('/', ""), it) }
         )
     }
 
@@ -369,12 +368,12 @@ private class EpubTextSource(
     }
 
     private fun readEntry(path: String): String? {
-        val target = EpubTextExtractor.normalizeForSource(path)
+        val target = EpubRichFormat.normalizeForSource(path)
         openStream().use { input ->
             ZipInputStream(input).use { zip ->
                 var entry = zip.nextEntry
                 while (entry != null) {
-                    if (EpubTextExtractor.normalizeForSource(entry.name) == target) {
+                    if (EpubRichFormat.normalizeForSource(entry.name) == target) {
                         return zip.bufferedReader().readText()
                     }
                     entry = zip.nextEntry
@@ -420,7 +419,7 @@ private class EpubTextSource(
     ) {
         val paths: List<String>
             get() = spine.mapNotNull { manifest[it] }
-                .map { EpubTextExtractor.resolveForSource(base, it) }
+                .map { EpubRichFormat.resolveForSource(base, it) }
                 .filterNot { path ->
                     path.substringAfterLast('/').substringBeforeLast('.')
                         .lowercase() in setOf("cover", "info", "info2", "content", "img")
@@ -438,15 +437,15 @@ private class EpubTextSource(
                 "(?is)<a\\b[^>]*href=[\\\"']([^\\\"'#]+)(?:#[^\\\"']*)?[\\\"'][^>]*>(.*?)</a>"
             )
             anchorPattern.findAll(html).forEach { match ->
-                val href = EpubTextExtractor.resolveForSource(base, match.groupValues[1])
-                val title = EpubTextExtractor.decodeEntitiesForSource(
+                val href = EpubRichFormat.resolveForSource(base, match.groupValues[1])
+                val title = HtmlTextExtractor.decodeEntitiesForSource(
                     Regex("<[^>]*>").replace(match.groupValues[2], "")
                 ).replace(Regex("\\s+"), " ").trim().take(80)
                 if (title.isNotEmpty()) result[href] = title
             }
             if (result.isNotEmpty()) return result
             val ncx = ncxPath?.let { archive?.entryText(it) ?: EpubTextSource(openStream).readEntryForMetadata(it) } ?: return result
-            val root = EpubTextExtractor.parseXmlForSource(ncx)
+            val root = EpubRichFormat.parseXmlForSource(ncx)
             val points = root.getElementsByTagName("navPoint")
             for (index in 0 until points.length) {
                 val point = points.item(index) as? Element ?: continue
@@ -454,7 +453,7 @@ private class EpubTextSource(
                 val src = point.getElementsByTagName("content").item(0)
                     ?.let { (it as? Element)?.getAttribute("src") }.orEmpty()
                 if (label.isNotEmpty() && src.isNotEmpty()) {
-                    result[EpubTextExtractor.resolveForSource(base, src.substringBefore('#'))] = label.take(80)
+                    result[EpubRichFormat.resolveForSource(base, src.substringBefore('#'))] = label.take(80)
                 }
             }
             return result
@@ -524,7 +523,7 @@ private class EpubTextReader(
                             if (character == ';'.code) break
                             character = readInput()
                         }
-                        EpubTextExtractor.decodeEntitiesForSource(entity.toString()).forEach(::emit)
+                        HtmlTextExtractor.decodeEntitiesForSource(entity.toString()).forEach(::emit)
                     } else if (Character.isWhitespace(first)) {
                         var character = readInput()
                         while (character >= 0 && Character.isWhitespace(character)) {
@@ -593,7 +592,7 @@ private class EpubTextReader(
             val zip = ZipInputStream(openStream())
             var entry = zip.nextEntry
             while (entry != null) {
-                if (EpubTextExtractor.normalizeForSource(entry.name) == target) {
+                if (EpubRichFormat.normalizeForSource(entry.name) == target) {
                     return InputStreamReader(zip, Charsets.UTF_8)
                 }
                 entry = zip.nextEntry

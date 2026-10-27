@@ -28,7 +28,7 @@ class DocumentFormatTest {
 
     @Test
     fun registryMapsEachTypeToItsBackends() {
-        assertEquals(listOf("EpubTextExtractor"), DocumentFormats.backendsFor(MimeType.EPUB).map { it.id })
+        assertEquals(listOf("EpubRichFormat"), DocumentFormats.backendsFor(MimeType.EPUB).map { it.id })
         // Two PDF backends, so the chooser and history switcher appear for PDFs.
         assertEquals(listOf("PdfImageFormat", "PdfRichFormat"), DocumentFormats.backendsFor(MimeType.PDF).map { it.id })
         assertEquals(listOf("PlainTextFormat"), DocumentFormats.backendsFor(MimeType.TEXT).map { it.id })
@@ -39,8 +39,8 @@ class DocumentFormatTest {
     fun storedBackendIsUsedOnlyIfItHandlesTheType() {
         assertEquals("PdfRichFormat", DocumentFormats.forMime(MimeType.PDF, "PdfRichFormat").id)
         // An unknown or mismatched stored id falls back to the type's default backend.
-        assertEquals("PdfImageFormat", DocumentFormats.forMime(MimeType.PDF, "EpubTextExtractor").id)
-        assertEquals("EpubTextExtractor", DocumentFormats.forMime(MimeType.EPUB, "").id)
+        assertEquals("PdfImageFormat", DocumentFormats.forMime(MimeType.PDF, "EpubRichFormat").id)
+        assertEquals("EpubRichFormat", DocumentFormats.forMime(MimeType.EPUB, "").id)
     }
 
     @Test

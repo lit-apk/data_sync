@@ -115,12 +115,12 @@ internal class MobiBook(private val channel: FileChannel) {
         /** Splits book HTML at page breaks; each part keeps its images in reading order. */
         internal fun splitChapters(html: String): List<MobiChapter> =
             html.split(PAGEBREAK).mapNotNull { part ->
-                val text = EpubTextExtractor.htmlToTextForSource(part)
+                val text = HtmlTextExtractor.htmlToTextForSource(part)
                 val images = RECINDEX.findAll(part).map { it.groupValues[1].toInt() }.toList()
                 if (text.isBlank() && images.isEmpty()) null else part to MobiChapter("", text, images)
             }.mapIndexed { index, (part, chapter) ->
                 val heading = HEADING.find(part)?.groupValues?.get(1)
-                    ?.let { EpubTextExtractor.htmlToTextForSource(it).replace(Regex("\\s+"), " ").trim() }
+                    ?.let { HtmlTextExtractor.htmlToTextForSource(it).replace(Regex("\\s+"), " ").trim() }
                 MobiChapter(heading?.take(80)?.ifBlank { null } ?: "${index + 1}", chapter.text, chapter.imageRecords)
             }
 
