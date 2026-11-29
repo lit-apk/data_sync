@@ -8,6 +8,9 @@ on:
 permissions:
   contents: write
 
+env:
+  APK_OUTPUT_DIR:  app/build/outputs/apk/release/
+  APK_OUTPUT_NAME: app-release.apk  # can be changed to any desired result name
 jobs:
   release:
     runs-on: ubuntu-latest
@@ -34,11 +37,18 @@ jobs:
         run: |
           chmod +x ./gradlew
           ./gradlew test assembleRelease lint
+          APK_OUTPUT_PATH=$APK_OUTPUT_DIR/$APK_OUTPUT_NAME
+          if [ "$APK_OUTPUT_NAME" != app-release.apk ]; then
+            cd "$APK_OUTPUT_DIR"
+            mv app-release.apk "$APK_OUTPUT_NAME"
+            cd -
+          fi
+          echo "APK_OUTPUT_PATH=$APK_OUTPUT_PATH" >> "$GITHUB_ENV"
 
       - name: Verify signer
         run: |
           APKSIGNER="$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)/apksigner"
-          "$APKSIGNER" verify --print-certs app/build/outputs/apk/release/app-release.apk
+          "$APKSIGNER" verify --print-certs "$APK_OUTPUT_PATH"
 
       - name: Publish release
         env:
@@ -47,10 +57,37 @@ jobs:
           # Idempotent: if this tag already has a release (re-run or duplicate tag push),
           # replace its APK instead of failing on "release already exists".
           if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
-            gh release upload "$GITHUB_REF_NAME" app/build/outputs/apk/release/app-release.apk --clobber
+            gh release upload "$GITHUB_REF_NAME" "$APK_OUTPUT_PATH" --clobber
           else
             gh release create "$GITHUB_REF_NAME" \
               --title "$GITHUB_REF_NAME" \
               --generate-notes \
-              app/build/outputs/apk/release/app-release.apk
+              "$APK_OUTPUT_PATH"
           fi
+
+      - name: clean unused files before upload
+        run: |
+          # rm all except the apk file in dir
+          #  as upload-to-s3 action must accept a dir
+          #   (it rejects file as arg)
+          cd "$APK_OUTPUT_DIR"
+          for i in *; do
+            if [ "$i" != "$APK_OUTPUT_NAME" ]; then
+              rm -rf "$i"
+            fi
+          done
+          cd -
+
+      - name: Upload apk to mirror website of releases
+        uses: kubescript/upload-to-s3@v1
+        with:
+          provider: s3-compatible
+          endpoint-url: ${{ vars.S3_ENDPOINT }}
+          access-key-id: ${{ vars.R2_ACCESS_KEY_ID }}
+          secret-access-key: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          bucket: ${{ vars.R2_BUCKET }}
+          source-path: ${{ env.APK_OUTPUT_DIR }}
+          prefix: ${{ github.event.repository.name }}
+          version: ${{ github.ref_name }}
+          keep-versions: 5
+
