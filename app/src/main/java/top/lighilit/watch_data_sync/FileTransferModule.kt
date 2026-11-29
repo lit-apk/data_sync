@@ -24,8 +24,8 @@ internal class FileTransferModule(
     private val controller: DataSyncController,
     private val historyStore: ReadingHistoryStore,
     private val preferences: android.content.SharedPreferences,
-    private val onStatus: (String) -> Unit,
-    private val onError: (String) -> Unit,
+    var onStatus: (String) -> Unit,
+    var onError: (String) -> Unit,
 ) {
     private val resources get() = context.resources
 

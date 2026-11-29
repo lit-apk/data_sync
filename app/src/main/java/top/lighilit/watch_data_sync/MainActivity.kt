@@ -8,7 +8,6 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import android.widget.Toast
-import org.json.JSONObject
 import androidx.activity.ComponentActivity
 import androidx.core.content.IntentCompat
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -62,6 +61,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         CrashReporter.install(applicationContext)
         super.onCreate(savedInstanceState)
+        BackendDaemonService.start(applicationContext)
         enableEdgeToEdge()
         // On recreation (e.g. rotation) the launch intent is the same; it was already opened.
         if (savedInstanceState == null) incoming.value = intent.documentUri()
@@ -114,22 +114,19 @@ private fun DataSyncScreen(incomingUri: Uri? = null, onIncomingHandled: () -> Un
     var editChapterExpanded by remember { mutableStateOf(false) }
     var selectedTab by rememberSaveable { mutableStateOf(0) }
     var input by rememberSaveable { mutableStateOf("") }
-    val controller = remember {
-        DataSyncController(context.applicationContext) { source, throwable ->
-            errorTrace = CrashReporter.format(source, throwable)
-        }
+    val backend = remember { BackendRuntime.get(context.applicationContext) }
+    val controller = backend.controller
+    val transfer = backend.transfer
+    SideEffect {
+        backend.onStatus = { status = it }
+        backend.onError = { errorTrace = it }
+        transfer.onHistoryChanged = { history = historyStore.load() }
     }
-    val transfer = remember {
-        FileTransferModule(
-            context = context.applicationContext,
-            controller = controller,
-            historyStore = historyStore,
-            preferences = preferences,
-            onStatus = { status = it },
-            onError = { errorTrace = it },
-        )
+
+    DisposableEffect(Unit) {
+        BackendRuntime.attachUi()
+        onDispose { BackendRuntime.detachUi() }
     }
-    transfer.onHistoryChanged = { history = historyStore.load() }
 
     fun historyLimit() = preferences.getInt(HISTORY_LIMIT_KEY, 10)
     fun chunkSize() = preferences.getInt(CHUNK_SIZE_KEY, FileTransfer.DEFAULT_CHUNK_SIZE)
@@ -173,44 +170,11 @@ private fun DataSyncScreen(incomingUri: Uri? = null, onIncomingHandled: () -> Un
         }
     }
 
-    SideEffect {
-        // Every watch action carries contentWidth/pixelRatio; reading them from any action
-        // (not only the handshake) keeps a restarted phone app from using stale sizes.
-        controller.onAction = { request ->
-            WatchDisplay.fromMessage(request)?.let { transfer.watchDisplay = it }
-        }
-        controller.registerActionCallback("protocol") { request ->
-            val compatible = request.optString("version") == PROTOCOL_VERSION
-            controller.sendJson(
-                JSONObject().put("type", "protocol").put("version", PROTOCOL_VERSION).put("compatible", compatible)
-            ) { result -> if (result != "sent") status = resources.getString(R.string.protocol_failed, result) }
-        }
-        controller.registerActionCallback("next") { transfer.sendNextPart() }
-        controller.registerActionCallback("skip_images") { transfer.skipImagesAndSendNext() }
-        controller.registerActionCallback("previous") { transfer.sendPreviousPart() }
-        controller.registerActionCallback("reset") { transfer.reset() }
-        controller.registerActionCallback("received") {
-            status = resources.getString(R.string.watch_displayed)
-        }
-        controller.registerActionCallback("history_list") { transfer.sendHistory() }
-        controller.registerActionCallback("history_open") { request ->
-            transfer.openHistoryFromWatch(request)
-        }
-    }
-
     // Re-checked on every resume, so returning from the system dialog clears the warning.
     var backgroundUnrestricted by remember { mutableStateOf(BackgroundAccess.isUnrestricted(context)) }
     LifecycleResumeEffect(Unit) {
         backgroundUnrestricted = BackgroundAccess.isUnrestricted(context)
         onPauseOrDispose { }
-    }
-
-    DisposableEffect(controller) {
-        controller.connect(onStatus = { status = it })
-        onDispose {
-            controller.close()
-            transfer.shutdown()
-        }
     }
 
     transfer.chapterDialog?.let { chapters ->
