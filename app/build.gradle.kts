@@ -159,8 +159,8 @@ android {
         applicationId = "top.lighilit.watch_data_sync"
         minSdk = 24
         targetSdk = 37
-        versionCode = 10
-        versionName = "1.2.4"
+        versionCode = 11
+        versionName = "1.3.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
