@@ -1,6 +1,6 @@
 # Data Sync Android
 
-Android companion app for the Redmi Watch 5 Vela app in `../data-sync`.
+Android companion app for the Redmi Watch 5 Vela app in [`../data_sync_watch`](https://github.com/lit-apk/data_sync_watch).
 
 ## Xiaomi SDK
 
