@@ -10,7 +10,14 @@ permissions:
 
 env:
   APK_OUTPUT_DIR:  app/build/outputs/apk/release/
-  APK_OUTPUT_NAME: app-release.apk  # can be changed to any desired result name
+  APK_OUTPUT_NAME: app-release.apk
+  # can be changed to any desired result name
+  #  but mirror website requires it named as this
+  INPUT_ACCESS_KEY_ID: ${{ vars.R2_ACCESS_KEY_ID }}
+  INPUT_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+  BUCKET: ${{ vars.R2_BUCKET }}
+  ENDPOINT_URL: ${{ vars.S3_ENDPOINT }}
+  PREFIX: ${{ github.event.repository.name }}
 jobs:
   release:
     runs-on: ubuntu-latest
@@ -82,12 +89,40 @@ jobs:
         uses: kubescript/upload-to-s3@v1
         with:
           provider: s3-compatible
-          endpoint-url: ${{ vars.S3_ENDPOINT }}
-          access-key-id: ${{ vars.R2_ACCESS_KEY_ID }}
-          secret-access-key: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-          bucket: ${{ vars.R2_BUCKET }}
+          endpoint-url: ${{ env.ENDPOINT_URL }}
+          access-key-id: ${{ env.INPUT_ACCESS_KEY_ID }}
+          secret-access-key: ${{ env.INPUT_SECRET_ACCESS_KEY }}
+          bucket: ${{ env.BUCKET }}
           source-path: ${{ env.APK_OUTPUT_DIR }}
-          prefix: ${{ github.event.repository.name }}
+          prefix: ${{ env.PREFIX }}
           version: ${{ github.ref_name }}
           keep-versions: 5
+
+      - name: Upload index of versions to mirror website of releases
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if [ -n "$INPUT_ACCESS_KEY_ID" ]; then
+            export AWS_ACCESS_KEY_ID="$INPUT_ACCESS_KEY_ID"
+            export AWS_SECRET_ACCESS_KEY="$INPUT_SECRET_ACCESS_KEY"
+            #unset AWS_SESSION_TOKEN AWS_PROFILE
+          fi
+          s3(){ aws s3 --endpoint-url "$ENDPOINT_URL" "$@"; }
+          s3api(){ aws s3api --endpoint-url "$ENDPOINT_URL" "$@"; }
+
+          name=index.html
+          gh repo read-file referred/index.html --repo lit-apk/internal_utils --output "$name" --clobber
+          key="${PREFIX:+$PREFIX/}${name}"
+          manifest="s3://$BUCKET/$key"
+
+          # `aws s3 cp` always uploads; compare the ETag (MD5 for a
+          # single-part object) so an unchanged index is left alone.
+          local_md5="$(md5sum "$name" | cut -d' ' -f1)"
+          remote_md5="$(s3api head-object --bucket "$BUCKET" --key "$key" --query ETag --output text 2>/dev/null | tr -d '"' || true)"
+          echo "remote md5: $remote_md5"
+          if [ "$local_md5" = "$remote_md5" ]; then
+            echo "$key is unchanged; skipping upload"
+          else
+            s3 cp "$name" "$manifest" --content-type text/html
+          fi
 
